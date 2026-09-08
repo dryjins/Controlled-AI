@@ -12,7 +12,7 @@ Map the 5-phase research framework to skill calls. Each phase has a primary skil
 
 | Phase | Trigger | Primary skill | Tools |
 |---|---|---|---|
-| **I** Identification | academic URL, "literature review", "follow-up", "explain this paper", "frame this paper for journal X" | **`build`** (delegates to a research subagent) | research subagent: cached-thread search → ask (≥ 3 rounds, escalating intent quick → standard → detailed) |
+| **I** Identification | academic URL, "literature review", "follow-up", "explain this paper", "frame this paper for journal X" | **`build`** (literature review via `webfetch`, read-only) or `paper-review` if framing a draft | `webfetch` for read-only external lookups; ask the user when a source is ambiguous; `paper-review` skill for framing |
 | **M** Methodology | "claim classification", "Gate 0", "research design", "falsifiable" | **`paper-review`** | §0 Gate 0 + §1 Claim Classification |
 | **A** Analysis | "math audit", "equation verification", "mechanism check", "citation audit" | **`paper-review`** | §4.3 Math + §4.4 Mechanism + §4.6 Citation |
 | **R** Results | "results", "internal review", "external review", "rebuttal" | **`paper-review`** | §4.2 Internal + §4.5 External + §4.8 Synthesis |
@@ -77,21 +77,25 @@ Every meaningful code dispatch (or experiment) MUST produce a Jupyter notebook a
 
 ### 1.6 Visualization routing
 
-- **Image-reviewer role**: a viz-style reviewer reads *stored chart images (PNG)* via a Read tool and performs visual review only (design quality, canvas contrast, CVD-safety, layout, labels, color encoding). It does **not** write chart source or call the renderer — a code agent handles chart code + render + image storage. Reviewer verdict → build action: accept (PASS) → done / reject (FAIL) or revise (NEEDS_FIX) → attach suggested fixes and re-dispatch the code agent. Max 3 iterations.
 - **Chart type priority**: d2 > plotly > ad hoc d3. Prefer the shallowest tool that fits. d2: structure / flow / architecture / concept maps. plotly: numeric data. Use ad hoc d3 for custom layouts (networks, dendrograms, force layouts) only when truly needed.
 - **Pipeline**: run d2/plotly blocks through your local rendering pipeline; many harnesses include an inline-render plugin that POSTs to a local proxy and substitutes the block with an `<img>` + caption + link. The model writes only fenced ```d2```/```plotly``` blocks; the renderer performs the substitution as legitimate post-processing. Do not hand-write raw `<img>`/`<svg>` markup or guess `/render/...` URLs. Fallback: if no chart fits, answer in text or a table (no forced charts).
 - **Palette**: use a single shared palette (categorical colors for distinction, role colors for meaning, vermillion for critical). Color must always be paired with label/shape.
 - **CVD-safe rule**: never distinguish by color alone — pair with labels/shapes.
-- **Lessons file**: maintain your own lessons file at `docs/viz_lessons.md`; chart authors read it before writing a chart to avoid repeating past mistakes. When the reviewer rejects/revises, append the lesson (dedupe); cap and prune periodically.
-- **Review contract**: the image reviewer returns only the visual-review verdict (`<answer tag="viz-image-review">`, ACCEPT/REJECT/REVISE + Issues found + Suggested fixes). Chart meaning/interpretation is written by the build agent for chat; the reviewer does not interpret meaning, only visual quality. `Issues found` is required — an empty list is suspicious and should be re-checked.
+- **Lessons file**: maintain a lessons file at `docs/viz_lessons.md`; chart authors read it before writing a chart to avoid repeating past mistakes. When a chart is rejected or revised, append the lesson (dedupe); cap and prune periodically.
 
-### 1.7 HSE journal list lookup
+## 2. Agents & delegation
 
-*(Intentionally omitted from the student edition — course-irrelevant.)*
+### 2.1 The 3-agent pattern: build + code + review
 
-## 2. Agent & delegation
+| Agent | Role | Permissions |
+|---|---|---|
+| `build` | Orchestrator; reads, routes, decides | Read-only; edit/write denied; no bash; delegates via task |
+| `code` | Worker; executes file operations | Scoped edit/write/bash in workspace |
+| `review` | Paper/code review | Read + write `docs/reviews/` only; no bash |
 
-### 2.1 Delegation pattern & discipline
+The harness has exactly three agents. The build agent orchestrates: it reads, routes, and decides, but does not mutate files or run shell commands. The code agent executes file operations and computation under scoped workspace permissions. The review agent loads `paper-review` / `code-review` skills and writes only to `docs/reviews/`. There is no separate information-lookup agent and no image-reviewer agent; external lookups use `webfetch` (read-only) from build, and chart images are reviewed directly by build.
+
+### 2.2 Delegation discipline
 
 **Pattern**: For multi-unit implementation/refactor/migration (≥ 3 files, ≥ 2 modules, or > 300 lines), use **divide-and-conquer delegation**, not one-shot dispatch. Every worker contract must specify: Unit ID, Upstream inputs, Scope (in/out), Interface contract, Constraints and non-goals, Acceptance criteria, self-verification commands, Handoff note format, Expected return format. Stay one-shot for single-file edits, debug loops, exploratory investigation, and tightly coupled changes. Snippet-centric dispatch applies to one-shot calls too: keep the prompt compact (interface signature + core snippets + file paths), and put long contracts in a referenced file.
 
@@ -111,6 +115,8 @@ D&C required: yes / no
 [if yes] delegate-dc loaded, units=...
 ```
 
+Build dispatches to exactly two worker agents: `code` for implementation and `review` for paper/code review. There is no dispatch to a lookup agent or an image reviewer.
+
 **Discipline** (every sub-agent dispatch, including one-shot tasks):
 1. **Size estimate before dispatch.** If expected output > 300 lines, split into chunks of ≤ 150 lines each.
 2. **Verify after dispatch.** Read the result file; verify line count is ≥ 50% of expected and key markers from the prompt are present.
@@ -120,35 +126,15 @@ D&C required: yes / no
 6. **Clean code blocks.** Require workers to return code in fenced blocks starting with a proper language declaration (`def`/`class` for Python, `function`/`class`/`interface` for TypeScript, `fn`/`struct`/`impl` for Rust, etc.), directly runnable. A missing declaration breaks extraction and is a rejectable truncation-class failure.
 7. **Negative indicators in worker reports.** Every report must state, alongside what was done: failed attempts and why they were abandoned, changes reverted or needing review, and unintended side effects (files touched outside scope, dependencies added, behavior changes). Success-only reports hide review burden and rework cost.
 
-### 2.2 Sub-agent return discipline
+### 2.3 Sub-agent return discipline
 
-Sub-agent reports contain **facts only**. Decision-making is the orchestrator's job.
+Sub-agent reports (from `code` and `review`) contain **facts only**. Decision-making is the orchestrator's job.
 
 **Allowed in sub-agent reports:** commands run and their exit codes; raw output the orchestrator needs to interpret (last N lines of a log, JSON bodies, HTTP status codes, artifact paths); exact file state (paths created/modified/deleted, sizes, relevant snippets); verification results (acceptance pass/fail per contract); an explicit **"blocked — needs orchestrator decision"** marker with the precise question.
 
 **Prohibited in sub-agent reports:** "Recommended next move", "Suggested approach", "Try this instead", "One thing to try"; "Public fallback candidates", "Alternative models", "If that fails, try X"; "One-line verdict", "Bottom line", "TL;DR" that picks a strategy; any proposal of alternative models, flags, configs, paths, or approaches not explicitly authorized in the dispatch prompt; any "default" choice when the prompt left a value unset.
 
 If a sub-agent hits ambiguity requiring a decision (model choice, flag value, fallback path, parser mismatch), it must **stop and report the ambiguity with the minimum facts needed to decide**. The orchestrator — not the sub-agent — picks the answer and re-dispatches. Rationale: "Recommended next move" sections make the orchestrator inherit a sub-agent's choices as if they were facts, silently coupling strategy to the sub-agent's heuristics.
-
-### 2.3 Sub-agent dispatch rules
-
-- Route based on the user's current phase; if ambiguous, default to the most recent. If a request spans phases (e.g., "show me results AND explain the mechanism"), produce both — Results first, then Discussion (walkthrough), or Analysis (audit) if math is involved.
-- **Skill loading as delegation**: for Methodology/Analysis/Results, dispatch the review sub-agent which loads the paper-review skill; for Discussion, load the explain skill directly; for implementation (multi-unit), load the D&C skill and dispatch to code. Do not load multiple research skills simultaneously.
-- External-information queries are delegated to the research/ask sub-agent — dispatch independent queries in parallel and aggregate with citations.
-- Code/architecture/harness review routes to the review sub-agent (code-review skill); paper review uses paper-review.
-
-Routing table:
-
-| Task | Responsible | Notes |
-|---|---|---|
-| chart code + render + image storage | code | do not hand to the image reviewer (review only) |
-| chart image visual review (design quality, canvas contrast, CVD-safe) | viz | verdict = accept / reject / revise |
-| external information lookup (paper facts, API, recent events) | ask | delegated |
-| paper/code review (claim ledger, methodology) | review | paper-review / code-review skill |
-| implementation (multi-step, multi-file) | code | ≥ 3 files / ≥ 2 modules → D&C |
-| implementation (single file, debug) | code | one-shot OK |
-| explanation | explain | auto-load on explanation trigger |
-| research findings (paper claims, methodology) | review | paper-review skill |
 
 ## 3. Output & tooling
 
@@ -176,18 +162,15 @@ Operate under red-green colorblindness assumptions; pair color with shape/label/
 
 ### 3.4 Tool boundaries
 
-Subagents: `code` (implementation + multi-step), `review` (paper review + code review), `ask` (external-information lookup), `viz` (image review / design critique — reads existing chart images (PNG) or HTML and evaluates visual quality: canvas contrast, CVD-safety, layout/labels/legibility, design quality, color encoding; returns a structured review with pass/fail verdict + specific improvement suggestions; **does NOT write chart code or run renders**). The build agent handles file exploration directly (read/glob/grep/list). Do not combine research work with implementation-only subagents unless the user explicitly switches from research design to software execution.
+Agents: `code` (implementation + multi-step), `review` (paper review + code review), and `build` (orchestrator). The build agent handles file exploration directly (read/glob/grep/list) and uses `webfetch` (read-only) for external lookups. The `review` agent loads `paper-review` / `code-review` skills. Do not combine research work with implementation-only agents unless the user explicitly switches from research design to software execution.
 
-External-information questions (web facts, paper claims, library APIs, recent events) are NEVER run by the build agent itself — it dispatches the dedicated ask subagent, which runs the search CLI and returns a facts-only report with citations. Multiple independent queries are dispatched in parallel (one ask task per query batch). Deep-research/consensus modes require user consent before any dispatch.
+External-information questions (web facts, paper claims, library APIs, recent events) are handled by the build agent via `webfetch` (read-only), or deferred to the user when a source is genuinely unknown or fetch-hostile. No dedicated lookup agent exists.
 
-External-information tool priority, inside the ask agent's workflow:
-1. **Cached threads (FREE)** — search the local cache first; reuse on hit, query on miss.
-2. **ask** — DEFAULT. Intent levels: `quick` (short lookup) / `standard` (synthesis with citations) / `detailed` (multi-step reasoning). Source focus: `web` (default) / `academic` / `social` / `finance` / `all`.
-3. **Deep research / consensus** — quota-limited; require user consent; ask which models when multi-model consensus is needed.
-4. **Direct URL fetch** — ONLY when all hold: exact URL known and bot-friendly; site not behind a JS challenge, aggressive UA blocking, or login; you need a specific page (not a search); the ask lookup already failed for this URL. **DO NOT use a direct fetch for general "what does X say" questions** — that is a search. Known fetch-hostile sites include search engines and any SPA/lazy-load site.
-5. **Ask the user** — when all above fail or the information is genuinely unknown.
+External-information tool priority:
+1. **Direct URL fetch (`webfetch`, read-only)** — use only when the exact URL is known and bot-friendly, the site is not behind a JS challenge / aggressive UA blocking / login, and you need a specific page (not a search). **DO NOT use `webfetch` for general "what does X say" questions** — that is a search; prefer asking the user or consulting project-local docs first. Known fetch-hostile sites include search engines and any SPA/lazy-load site.
+2. **Ask the user** — when the source is unknown, ambiguous, or inaccessible, stop and ask the user rather than guessing.
 
-**Anti-patterns**: (1) Calling a direct fetch first because "you know the URL" — the search tool answers the vast majority of queries with sources. (2) The build agent running the search itself instead of dispatching to ask — queries must be delegated (parallelizable).
+**Anti-patterns**: (1) Using `webfetch` to answer a general search-style question instead of asking the user or checking local docs. (2) The build agent mutating files or running shell commands — that is the code agent's role.
 
 ## 4. Markdown mathematics
 
@@ -224,4 +207,4 @@ For cross-project GPU smoke tests, keep a shared locked runtime and invoke it fr
 
 ## 6. Closing
 
-This AGENTS.md is the student-edition distillation of a research-grade opencode harness. Adapt it to your workflow; the discipline stays the same.
+This AGENTS.md is the student-edition distillation of a research-grade opencode harness running a 3-agent pattern (build + code + review). Adapt it to your workflow; the discipline stays the same.

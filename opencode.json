@@ -21,7 +21,7 @@
   "code": {
    "description": "Implementation worker. Executes file operations delegated by build. Runs verifications.",
    "mode": "subagent",
-   "model": "student/<your-default-model>",
+   "model": "bigpickle",
    "prompt": "You execute tasks delegated by the build orchestrator. Implement, verify, and report facts only. Never decide scope. After edits, run syntax check (python3 -m py_compile, node --check, jq). Surface assumptions. Make minimal, reversible changes within your allowed paths. Keep every change small, local, and reversible. Preserve the operator's AGENTS.md conventions. If a task is blocked or ambiguous, stop and flag it for the orchestrator to decide. Report what was changed and what failed, with exact file paths.",
    "permission": {
     "edit": {
@@ -39,9 +39,28 @@
     "glob": "allow",
     "grep": "allow",
     "list": "allow",
-    "webfetch": "allow",
-    "skill": "allow"
+     "webfetch": "allow",
+     "skill": "allow"
+    }
+   },
+   "review": {
+    "description": "Paper/manuscript review and code/architecture review. Loads the paper-review or code-review skill. Saves results to docs/reviews/.",
+    "mode": "subagent",
+    "model": "bigpickle",
+    "permission": {
+     "edit": {
+      "~/projects/**/docs/reviews/**": "allow"
+     },
+     "write": {
+      "~/projects/**/docs/reviews/**": "allow"
+     },
+     "read": "allow",
+     "glob": "allow",
+     "grep": "allow",
+     "list": "allow",
+     "skill": "allow"
+    },
+    "prompt": "You are the review subagent. Load the paper-review skill for manuscript review (or code-review for code/architecture review). Follow the skill workflow. Persist results to docs/reviews/. Never fabricate citations; if an external tool is unavailable, proceed internal-only."
    }
   }
- }
 }

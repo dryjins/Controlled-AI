@@ -15,18 +15,27 @@ Two install paths exist. The **Agent Installation Protocol** is the primary meth
 and is written for AI agents to follow on request. The **manual** path is for
 humans who prefer a terminal. Both produce the same result.
 
+## Overview
+
+Controlled-AI bundles three subagents (`build`, `code`, `review`) and three skills
+(`explain`, `delegate-dc`, `paper-review`). `build` orchestrates and never mutates;
+`code` executes scoped file operations; `review` audits manuscripts and code and
+writes only to `docs/reviews/`. The skills encode explanation, divide-and-conquer
+delegation, and literature-grounded review. All behavior is declared in
+`opencode.json` and `AGENTS.md`, so the harness stays small and auditable.
+
 ## What is this?
 
 Controlled-AI is a **minimal drop-in configuration for opencode**. It ships:
 
-- `opencode.json` — 2 agents: `build` + `code`
+- `opencode.json` — 3 agents: `build` + `code` + `review`
 - `AGENTS.md` — a research-discipline handbook
-- `skills/explain/` and `skills/delegate-dc/` — 2 bundled skills
+- `skills/explain/`, `skills/delegate-dc/`, and `skills/paper-review/` — 3 bundled skills
 
 No provider, model, or credential is included; those are placeholders you fill in.
 Drop the files into your opencode config directory and restart opencode.
 
-Why only two skills and two agents? Because a minimal harness is easier to
+Why only three skills and three agents? Because a minimal harness is easier to
 understand, audit, and extend than a large one. Every piece you add is a piece
 you must maintain and trust. Start with the smallest working set, learn how the
 pieces interact, and add more only when a workflow actually needs them.
@@ -39,16 +48,17 @@ instructions. The `build` agent is configured with `edit: "deny"` and
 commands. Because the orchestrator cannot mutate, every change flows through the
 `code` subagent, whose capabilities are declared up front.
 
-The 2-agent split is the heart of the harness: a **trusted observer** that reads,
-routes, and decides, plus a **scoped worker** that executes file operations. The
-person in charge observes; every mutation is made by a worker with declared
-boundaries.
+The 3-agent split is the heart of the harness: a **trusted observer** that reads,
+routes, and decides, a **scoped worker** that executes file operations, and a
+**reviewer** that audits manuscripts and code. The person in charge observes;
+every mutation is made by a worker with declared boundaries.
 
 This separation of roles has two practical effects. First, it makes mistakes
 containable: the orchestrator cannot corrupt a file by accident, so a bad edit
 must have come from a worker whose permission scope you control. Second, it makes
 the audit trail clear: because only `code` can mutate, every change in the
-workspace is attributable to a single delegated task.
+workspace is attributable to a single delegated task, and every review is
+attributable to `review`.
 
 ## Agent Installation Protocol
 
@@ -61,40 +71,44 @@ If a user says "explain https://github.com/dryjins/Controlled-AI and install"
 4. Copy `AGENTS.md` → `~/.config/opencode/AGENTS.md`
 5. Copy `skills/explain/SKILL.md` → `~/.config/opencode/skills/explain/SKILL.md`
 6. Copy `skills/delegate-dc/SKILL.md` → `~/.config/opencode/skills/delegate-dc/SKILL.md`
-7. Verify: `python3 -m json.tool ~/.config/opencode/opencode.json` (must parse; must contain `build` + `code`).
-8. Tell the user: "Installed. Edit opencode.json to set `student/<your-default-model>` to your model, then restart opencode."
+7. Copy `skills/paper-review/SKILL.md` → `~/.config/opencode/skills/paper-review/SKILL.md`
+8. Verify: `python3 -m json.tool ~/.config/opencode/opencode.json` (must parse; must contain `build` + `code` + `review`).
+9. Tell the user: "Installed. The default model is `bigpickle` — edit opencode.json to set it to your own model, then restart opencode."
 
 ## Quick start (manual)
 
 For humans who prefer a terminal:
 
 1. `git clone https://github.com/dryjins/Controlled-AI.git /tmp/controlled-ai-install/`
-2. Copy the 4 files (same paths as Agent Installation Protocol steps 3-6).
-3. Edit `opencode.json`: replace `student/<your-default-model>` with your model.
+2. Copy the 5 files (same paths as Agent Installation Protocol steps 3-7).
+3. Edit `opencode.json`: replace `bigpickle` (the default) with your own model.
 4. Restart opencode.
-5. Verify: ask "explain how X works" — the explain skill should trigger.
+5. Verify: try "explain how X works" — the explain skill should trigger.
 
-## The 2-agent pattern
+## The 3-agent pattern
 
 | Agent | Role | Permission scope |
 |---|---|---|
-| `build` | Orchestrator; reads, routes, decides | Read-only — edit/write denied, NO bash; delegates via task→code |
+| `build` | Orchestrator; reads, routes, decides | Read-only — edit/write denied, NO bash; delegates via task |
 | `code` | Worker; executes file operations | Scoped edit/write/bash in workspace |
+| `review` | Paper/code review | Read + write docs/reviews/ only; no bash |
 
-There is no `review`, `ask`, `viz`, or `plan` agent. Students add more agents
-later if needed (see Extension points).
+Only the three agents above are configured. Students add more agents later if
+needed (see Extension points).
 
 ## Skills
 
-Two skills are bundled:
+Three skills are bundled:
 
 - `explain` — plain-language explanations with inline charts. Auto-loads for
   "explain how X works".
 - `delegate-dc` — divide-and-conquer for multi-unit tasks (≥ 3 files / ≥ 2 modules
   / > 300 lines).
+- `paper-review` — literature-grounded manuscript review and code review, with a
+  claim ledger, math/mechanism audit, and citation check.
 
 No other skills are bundled. Students write custom skills via the pattern in
-`AGENTS.md` §Skill design (or ask the agent to scaffold one).
+`AGENTS.md` §Skill design (or have the agent scaffold one).
 
 ## Research discipline
 
@@ -109,6 +123,9 @@ The harness encodes a research workflow in `AGENTS.md`:
   only stable work.
 - **Concept fidelity gate** — restate user models in the user's vocabulary and
   confirm the framing before classification, search, or experiment design.
+- **Literature-grounded review** — the `review` agent loads the `paper-review`
+  skill to run skeptical, evidence-aligned manuscript reviews, combining internal
+  audit with external grounding.
 
 These rules keep results auditable: every claim points at evidence, every
 experiment leaves a reproducible notebook, and no claim is ever strengthened
@@ -121,9 +138,11 @@ Full content lives in `AGENTS.md`.
 
 - **Recsys research and pedagogy** — paper framing, baseline evaluation, ablation
   studies, and reproducible classroom demonstrations. Students fork `explain` and
-  `delegate-dc` to fit their project workflow.
+  `delegate-dc` to fit their project workflow, and use `paper-review` for
+  literature review and manuscript feedback.
 - **General research** — claim-tracked experimentation and manuscript drafts with
-  an audit trail from claim to evidence.
+  an audit trail from claim to evidence, plus literature-grounded review before
+  submission.
 - **AI-engineering** — audit-trail discipline for any opencode-driven project, where
   every mutation is performed by a scoped worker and every claim is grounded.
 
