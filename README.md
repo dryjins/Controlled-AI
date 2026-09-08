@@ -1,187 +1,140 @@
 # Controlled-AI
 
-A controlled AI agent harness for [opencode](https://opencode.ai). This repository
-packages a sanitized, reusable configuration that turns opencode into a disciplined
-research-and-engineering assistant: one primary orchestrator agent that never edits
-files, delegating every mutation to scoped subagents.
+A minimal drop-in configuration that turns [opencode](https://opencode.ai) into a
+disciplined research-and-engineering assistant: a read-only orchestrator that
+never edits files, delegating every mutation to a scoped worker. No provider,
+model, or credential is included — you fill those in.
+
+The harness is deliberately small. It is not a framework, a library, or a
+platform. It is a set of configuration files and rules that install into your
+existing opencode setup and shape how the agent behaves. Everything is
+transparent and editable: read the files, understand the permissions, and adjust
+them to your own workflow.
+
+Two install paths exist. The **Agent Installation Protocol** is the primary method
+and is written for AI agents to follow on request. The **manual** path is for
+humans who prefer a terminal. Both produce the same result.
 
 ## What is this?
 
-Controlled-AI is a drop-in configuration for opencode. It ships three files: a
-sanitized [`opencode.json`](opencode.json) (agent definitions and permissions), a
-research-discipline rules file [`AGENTS.md`](AGENTS.md), and a
-[`.gitignore`](.gitignore). To use it, drop these files into your opencode config
-directory (or clone them there), then **restart opencode** so it picks up the new
-agent and permission definitions. No model provider, model name, or personal
-credential is included — those are stripped for portability and are filled in by you.
+Controlled-AI is a **minimal drop-in configuration for opencode**. It ships:
+
+- `opencode.json` — 2 agents: `build` + `code`
+- `AGENTS.md` — a research-discipline handbook
+- `skills/explain/` and `skills/delegate-dc/` — 2 bundled skills
+
+No provider, model, or credential is included; those are placeholders you fill in.
+Drop the files into your opencode config directory and restart opencode.
+
+Why only two skills and two agents? Because a minimal harness is easier to
+understand, audit, and extend than a large one. Every piece you add is a piece
+you must maintain and trust. Start with the smallest working set, learn how the
+pieces interact, and add more only when a workflow actually needs them.
 
 ## Why "Controlled"?
 
 The name refers to **permission lockdown at configuration time**, not to prompt
-instructions. The build agent — the primary orchestrator — is configured with
-`edit: "deny"` and `write: "deny"`, so it physically cannot modify files. Its
-permission block in `opencode.json` grants `bash: "allow"`, but no other rule
-permits `bash` mutations; the agent must explicitly authorize every action through
-its scoped `task` permission. Because the orchestrator cannot edit or write, all
-mutations flow through the `code`, `review`, `ask`, and `viz` subagents, each of
-which has its own narrowly scoped permissions. The result is a workflow where the
-person in charge observes and decides, and every change is made by a worker whose
-capabilities are declared up front in the config.
+instructions. The `build` agent is configured with `edit: "deny"` and
+`write: "deny"`, and has **no bash key** — it physically cannot modify files or run
+commands. Because the orchestrator cannot mutate, every change flows through the
+`code` subagent, whose capabilities are declared up front.
 
-```json
-"build": {
-  "permission": {
-    "edit": "deny",
-    "write": "deny",
-    "bash": "allow",
-    "task": { "code": "allow", "review": "allow", "ask": "allow", "viz": "allow" }
-  }
-}
-```
+The 2-agent split is the heart of the harness: a **trusted observer** that reads,
+routes, and decides, plus a **scoped worker** that executes file operations. The
+person in charge observes; every mutation is made by a worker with declared
+boundaries.
 
-## Quick start
+This separation of roles has two practical effects. First, it makes mistakes
+containable: the orchestrator cannot corrupt a file by accident, so a bad edit
+must have come from a worker whose permission scope you control. Second, it makes
+the audit trail clear: because only `code` can mutate, every change in the
+workspace is attributable to a single delegated task.
 
-1. **Run the installer** (one line, macOS / Linux):
+## Agent Installation Protocol
 
-   ```bash
-   curl -fsSL https://raw.githubusercontent.com/dryjins/Controlled-AI/main/install.py | python3 -
-   ```
-   The installer downloads the harness, runs an interactive setup wizard (provider / model / API key), and verifies the resulting config. On Windows or for non-interactive installs, see [Install](#install) below.
+If a user says "explain https://github.com/dryjins/Controlled-AI and install"
+(or "read [this repo URL] and install"), follow these steps:
 
-2. **Edit `opencode.json`**: replace `student/<your-default-model>` with your default
-   model, and fill in the `provider` block (and optionally `mcp`) with your own
-   credentials. Provider and model names are intentionally left as placeholders.
+1. Fetch this README via webfetch. Summarize in 3 sentences.
+2. Clone: `git clone https://github.com/dryjins/Controlled-AI.git /tmp/controlled-ai-install/`
+3. Copy `opencode.json` → `~/.config/opencode/opencode.json`
+4. Copy `AGENTS.md` → `~/.config/opencode/AGENTS.md`
+5. Copy `skills/explain/SKILL.md` → `~/.config/opencode/skills/explain/SKILL.md`
+6. Copy `skills/delegate-dc/SKILL.md` → `~/.config/opencode/skills/delegate-dc/SKILL.md`
+7. Verify: `python3 -m json.tool ~/.config/opencode/opencode.json` (must parse; must contain `build` + `code`).
+8. Tell the user: "Installed. Edit opencode.json to set `student/<your-default-model>` to your model, then restart opencode."
 
-3. **Quit and restart opencode** so the new agent and permission definitions load.
+## Quick start (manual)
 
-4. **Verify**: run a small explanation request (for example, "explain how X works").
-   The `explain` skill should auto-load, confirming the harness is active.
+For humans who prefer a terminal:
 
-## The 5-agent pattern
+1. `git clone https://github.com/dryjins/Controlled-AI.git /tmp/controlled-ai-install/`
+2. Copy the 4 files (same paths as Agent Installation Protocol steps 3-6).
+3. Edit `opencode.json`: replace `student/<your-default-model>` with your model.
+4. Restart opencode.
+5. Verify: ask "explain how X works" — the explain skill should trigger.
+
+## The 2-agent pattern
 
 | Agent | Role | Permission scope |
 |---|---|---|
-| `build` | Primary orchestrator; reads, routes, decides | Read-only — `edit`/`write` denied; delegates via `task` |
-| `code` | Implementation and execution worker | Full `edit`/`write`/`bash` in the workspace |
-| `review` | Paper/manuscript review and code/architecture review | Write limited to review/figure output dirs |
-| `ask` | External-information lookup (web facts, paper claims, APIs) | No `edit`/`write`, `bash` denied |
-| `viz` | Chart authoring (structure/flow and data visualizations) | Full `edit`/`write`/`bash` for chart output |
+| `build` | Orchestrator; reads, routes, decides | Read-only — edit/write denied, NO bash; delegates via task→code |
+| `code` | Worker; executes file operations | Scoped edit/write/bash in workspace |
 
-The `plan` agent is **disabled**; planning and orchestration live in the `build`
-agent instead. This split-of-labor is the heart of the harness: a trusted observer
-that cannot mutate, delegating to workers that can, each with declared boundaries.
+There is no `review`, `ask`, `viz`, or `plan` agent. Students add more agents
+later if needed (see Extension points).
 
-## Install
+## Skills
 
-The `install.py` script manages the full lifecycle of Controlled-AI in your opencode configuration.
+Two skills are bundled:
 
-**One-line install** (macOS / Linux):
+- `explain` — plain-language explanations with inline charts. Auto-loads for
+  "explain how X works".
+- `delegate-dc` — divide-and-conquer for multi-unit tasks (≥ 3 files / ≥ 2 modules
+  / > 300 lines).
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/dryjins/Controlled-AI/main/install.py | python3 -
-```
-
-The installer will:
-
-1. Detect your opencode config directory (`~/.config/opencode/` on macOS/Linux, `%APPDATA%/opencode/` on Windows).
-2. Back up any existing Controlled-AI files to `*.bak.YYYYMMDD-HHMMSS`.
-3. Download the Controlled-AI tarball from GitHub and extract the curated files.
-4. Run a setup wizard: provider (`anthropic` / `openai` / `inferx` / `custom`), model name, and API key (hidden input).
-5. Substitute the `student/<your-default-model>` placeholder in `opencode.json` with your chosen model and write your provider credentials.
-6. Verify the resulting `opencode.json` parses (using `jq` if available, otherwise `python3 -m json.tool`).
-
-**Modes**:
-
-| Mode | Purpose |
-|---|---|
-| (default) | First-time interactive install |
-| `python3 install.py --update` | Update existing installation to latest release |
-| `python3 install.py --verify` | Health check — files exist, JSON valid, model set, no placeholder remaining |
-| `python3 install.py --uninstall` | Remove Controlled-AI from opencode config (with backup-restore option) |
-| `python3 install.py --yes` | Skip all confirmation prompts (use with env-var overrides for non-interactive installs) |
-**Non-interactive install** (env-var overrides):
-
-```bash
-CONTROLLED_AI_PROVIDER=anthropic \
-CONTROLLED_AI_MODEL=claude-sonnet-4-6 \
-CONTROLLED_AI_API_KEY=<your-key> \
-CONTROLLED_AI_YES=1 \
-curl -fsSL https://raw.githubusercontent.com/dryjins/Controlled-AI/main/install.py | python3 -
-```
-**Windows**: git clone or download `install.py` from the GitHub release page, then run `python install.py` from a PowerShell / cmd window.
-
-## Skills — Default vs custom
-
-The harness ships with three skill tiers, matched to how much customization each skill needs:
-
-### Default skills (bundled — work out of the box)
-
-- **`explain`** — plain-language explanations with inline charts (d2/plotly). Loaded automatically for "explain how X works" requests. See [`skills/explain/SKILL.md`](skills/explain/SKILL.md).
-- **`paper-review`** — literature-grounded manuscript review. Install separately from the opencode skills registry or the [opencode-skills](https://github.com/opencode/opencode-skills) repository.
-- **`code-review`** — evidence-first code and architecture review. Install separately.
-- **`document-work`** — LaTeX and Word document authoring. Install separately.
-- **`perplexity-web-mcp`** — cached search and AI queries via Perplexity. Install separately (requires API key).
-### Custom skills (bundled as stubs — students extend)
-
-- **`delegate-dc`** — divide-and-conquer multi-unit implementation. Bundled as a stub with TODO markers — students extend it for their own workflow. See [`skills/delegate-dc/SKILL.md`](skills/delegate-dc/SKILL.md).
-- **`visualize`** — chart image review (canvas contrast, CVD-safe palette, layout). Bundled as a stub with TODO markers — students extend it. See [`skills/visualize/SKILL.md`](skills/visualize/SKILL.md).
-### Starter template
-
-- **`SKILL-TEMPLATE.md`** — a generic starter scaffold that students fork when authoring new skills. See [`skills/SKILL-TEMPLATE.md`](skills/SKILL-TEMPLATE.md).
-### How to add a new skill
-
-1. Copy [`skills/SKILL-TEMPLATE.md`](skills/SKILL-TEMPLATE.md) to `~/.config/opencode/skills/<your-skill-name>/SKILL.md`.
-2. Fill in the frontmatter (`name` and `description` with trigger keywords).
-3. Replace the TODO placeholders with your skill's workflow, constraints, and self-check.
-4. Restart opencode.
-The full research-discipline handbook remains in [`AGENTS.md`](AGENTS.md).
-
-## Visualization pipeline
-
-The inline-render plugin referenced in `opencode.json` substitutes fenced
-` ```d2 ` and ` ```plotly ` blocks with an inline `<img>` plus a caption and an
-open-diagram link, rendered through a local CSP-aware proxy. Use d2 for structure,
-flow, and concept maps; use plotly for numeric data. Charts are drawn with a
-colorblind-safe palette in which color is always paired with a label or shape — never
-used as the only distinguishing channel. The `visualize` skill provides the chart
-review checklist that the chart authors apply before a chart is accepted.
+No other skills are bundled. Students write custom skills via the pattern in
+`AGENTS.md` §Skill design (or ask the agent to scaffold one).
 
 ## Research discipline
 
-The harness encodes a research workflow in [`AGENTS.md`](AGENTS.md), including:
+The harness encodes a research workflow in `AGENTS.md`:
 
 - **Claim ledger** — a 14-field template that tracks every claim (type, status,
-  evidence sources, counterevidence, permitted manuscript wording) as the single
-  source of truth for a research result.
+  evidence sources, counterevidence, permitted wording) as the single source of truth.
 - **Experiment capture** — every meaningful code dispatch produces a Jupyter
   notebook artifact recording hypothesis, method, and result interpretation.
-- **Research gates** — a five-step ordering (validate the gap, remove unnecessary
+- **Research gates** — a five-step ordering: validate the gap, remove unnecessary
   claims, design the simplest falsifiable version, accelerate iteration, automate
-  only stable work).
+  only stable work.
 - **Concept fidelity gate** — restate user models in the user's vocabulary and
   confirm the framing before classification, search, or experiment design.
+
+These rules keep results auditable: every claim points at evidence, every
+experiment leaves a reproducible notebook, and no claim is ever strengthened
+beyond its evidence. The discipline is what makes the harness more than a prompt
+template — it is a repeatable research workflow.
+
+Full content lives in `AGENTS.md`.
 
 ## Use cases
 
 - **Recsys research and pedagogy** — paper framing, baseline evaluation, ablation
-  studies, and reproducible classroom demonstrations. Students fork the bundled
-  `explain`, `delegate-dc`, and `visualize` skills to fit their project workflow,
-  then write a `SKILL-TEMPLATE.md`-based skill for any custom workflow they
-  repeat across recsys assignments.
-- **General research** — paper reviews, claim-tracked experimentation, and
-  manuscript drafts with an audit trail from claim to evidence.
+  studies, and reproducible classroom demonstrations. Students fork `explain` and
+  `delegate-dc` to fit their project workflow.
+- **General research** — claim-tracked experimentation and manuscript drafts with
+  an audit trail from claim to evidence.
 - **AI-engineering** — audit-trail discipline for any opencode-driven project, where
   every mutation is performed by a scoped worker and every claim is grounded.
 
 ## Extension points
 
-- **Add a custom skill**: create `.opencode/skills/<name>/SKILL.md` with `name` and
-  `description` frontmatter. The skill becomes loadable and appears in the agent's
-  routing table.
-- **Add a custom agent**: edit the `agent` block in `opencode.json`, declaring the
+- **Add a custom agent** — edit the `agent` block in `opencode.json`, declaring the
   agent's `mode`, `model`, and a `permission` scope that matches the least privilege
   its job requires.
-- **Add a custom skill to a fresh install**: re-run the installer with `python3 install.py --update` after dropping your skill into `skills/<your-name>/SKILL.md` in your local clone — the installer will copy it on the next run.
+- **Add a custom skill** — create `~/.config/opencode/skills/<name>/SKILL.md` with
+  `name` and `description` frontmatter. The skill becomes loadable and appears in
+  the agent's routing table.
 
 ## License
 
