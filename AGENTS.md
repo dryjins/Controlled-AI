@@ -79,6 +79,8 @@ Before classification, formalization, literature search, experiment design, pers
 
 **Evidence-pending:** Claim status is **derived from** `Current support`, not independently self-reported: `supported` requires non-empty `Current support` with file:line or run-id; `rejected` requires non-empty `Counterevidence and failures`; `weakened` requires the resolution explanation (append-only); `candidate`/`active` are the only valid statuses when evidence is pending, and the support label is `unmet` (`unmet` is a support label, never a status). If `Current support` contains only `TODO`/`pending`/`TBD`/`??` markers, status MUST NOT be `supported`. (Canonical live template: `docs/research/claim-ledger.md`; keep skill and live file in sync.)
 
+**Independent verification:** For material claims or consequential acceptance decisions, and when requested by the user, load `double-entry-verification`. `build` fixes the claim and criteria; `verify` checks approved primary evidence without implementing the work; `build` reconciles the records and owns the final judgment. `code` may produce raw results and persist approved records, but its self-checks are not independent. `review` is advisory, not a substitute for `verify`.
+
 ### 1.5 Research direction and plan
 
 The planning course ends in a **feasible thesis plan**, not in forced completed experiments. A plan may be provisional and may contain unknowns; it must be honest about them.
@@ -108,21 +110,22 @@ Each meaningful execution appends one line to the project-local `RUN-LOG.md` (ap
 
 ## 2. Agents & delegation
 
-### 2.1 The 3-agent pattern: build + code + review
+### 2.1 The agent pattern: build + code + verify + review
 
 | Agent | Role | Permissions |
 |---|---|---|
-| `build` | Orchestrator; reads, routes, decides | Read-only; edit/write/bash explicitly denied; task limited to `code` and `review` |
-| `code` | Worker; executes file operations | Listed edit/write paths; **bash is broad (`allow`), not a sandbox** |
+| `build` | Orchestrator; fixes criteria, routes, reconciles, decides | Read-only; edit/write/bash explicitly denied; task limited to `code`, `verify`, and `review` |
+| `code` | Implementation and self-checks; produces raw evidence | Listed edit/write paths; **bash is broad (`allow`), not a sandbox** |
+| `verify` | Independently checks fixed criteria against primary evidence | Read-only allowlist; no shell, edits, or nested delegation |
 | `review` | Paper/code review | Read + write `docs/reviews/` only; bash explicitly denied |
 
-The harness has exactly three agents. The build agent orchestrates: it reads, routes, and decides, but does not mutate files or run shell commands. The code agent executes file operations and computation with broad shell access under declared edit/write paths — those paths scope edits, they do not confine a shell command. The review agent loads `paper-review` / `code-review` skills and writes only to `docs/reviews/`; review runs only on explicit user request, one scoped pass, and if the code-review skill is unavailable it does an inline evidence-cited review of read-only source. There is no separate information-lookup agent and no image-reviewer agent; external lookups use `webfetch` (read-only) from build, and chart images are reviewed directly by build.
+`build` reads, routes, and decides, but does not mutate files or run shell commands. `code` executes file operations and computation; its edit/write paths do not confine a shell command. `verify` returns its observations to `build` rather than editing records itself. `review` runs only on explicit user request, one scoped pass, and writes only to `docs/reviews/`; if the code-review skill is unavailable it does an inline evidence-cited review of read-only source. External lookups use `webfetch` from `build`; chart images are reviewed directly by `build`.
 
 ### 2.2 Delegation discipline
 
 **Pattern**: For multi-unit implementation/refactor/migration (≥ 3 files, ≥ 2 modules, or > 300 lines), use **divide-and-conquer delegation**, not one-shot dispatch. Every worker contract must specify: Unit ID, Upstream inputs, Scope (in/out), Interface contract, Constraints and non-goals, Acceptance criteria, self-verification commands, Handoff note format, Expected return format. Stay one-shot for single-file edits, debug loops, exploratory investigation, and tightly coupled changes. Snippet-centric dispatch applies to one-shot calls too: keep the prompt compact (interface signature + core snippets + file paths), and put long contracts in a referenced file.
 
-**Pre-dispatch self-check (required before any non-trivial dispatch):** check the following four items and state them explicitly before dispatching. If any is met, load the D&C workflow and split into units. Single-file edits, debug loops, and exploratory investigation are exceptions.
+**Pre-dispatch self-check (required before non-trivial implementation dispatch):** check the following four items and state them explicitly before dispatching. If a D&C trigger is met, load the D&C workflow and split into units. Single-file edits, debug loops, and exploratory investigation are exceptions.
 
 | # | Self-check item | D&C trigger | How to check |
 |---|---|---|---|
@@ -138,20 +141,20 @@ D&C required: yes / no
 [if yes] delegate-dc loaded, units=...
 ```
 
-Build dispatches to exactly two worker agents: `code` for implementation and `review` for paper/code review. There is no dispatch to a lookup agent or an image reviewer.
+`build` dispatches to `code` for implementation and raw runs, `verify` for claim-to-evidence checks, and `review` for explicitly requested paper/code reviews. The D&C implementation contract does not apply to verification-only handoffs; use the `double-entry-verification` record instead.
 
 **Discipline** (every sub-agent dispatch, including one-shot tasks):
 1. **Size estimate before dispatch.** If expected output > 300 lines, split into chunks of ≤ 150 lines each.
-2. **Verify after dispatch.** Read the result file; verify line count is ≥ 50% of expected and key markers from the prompt are present.
+2. **Verify after dispatch.** Read the returned record or referenced artifact. Check for all required sections or criterion results; for a file deliverable, also verify the expected size and key markers.
 3. **Reject truncation.** If the response is truncated (size < 50% expected, key markers missing, or ends mid-sentence), do not accept; re-dispatch with smaller scope.
 4. **Cascade rule.** If a response is truncated once, the NEXT dispatch MUST be split into smaller chunks regardless of size; reset only after three successful non-truncated dispatches.
 5. **Snippet-centric dispatch.** Keep the prompt compact: interface signature + core snippets + file paths; put long contracts in a referenced file.
-6. **Clean code blocks.** Require workers to return code in fenced blocks starting with a proper language declaration (`def`/`class` for Python, `function`/`class`/`interface` for TypeScript, `fn`/`struct`/`impl` for Rust, etc.), directly runnable. A missing declaration breaks extraction and is a rejectable truncation-class failure.
+6. **Clean code blocks.** For code deliverables returned inline, require fenced blocks starting with a proper language declaration (`def`/`class` for Python, `function`/`class` for TypeScript, etc.), directly runnable. Verification records use the skill's format instead.
 7. **Negative indicators in worker reports.** Every report must state, alongside what was done: failed attempts and why they were abandoned, changes reverted or needing review, and unintended side effects (files touched outside scope, dependencies added, behavior changes). Success-only reports hide review burden and rework cost.
 
 ### 2.3 Sub-agent return discipline
 
-Sub-agent reports (from `code` and `review`) contain **facts only**. Decision-making is the orchestrator's job.
+Sub-agent reports (from `code`, `verify`, and `review`) contain **facts only**. Decision-making is the orchestrator's job.
 
 **Allowed in sub-agent reports:** commands run and their exit codes; raw output the orchestrator needs to interpret (last N lines of a log, JSON bodies, HTTP status codes, artifact paths); exact file state (paths created/modified/deleted, sizes, relevant snippets); verification results (acceptance pass/fail per contract); an explicit **"blocked — needs orchestrator decision"** marker with the precise question.
 
@@ -185,7 +188,7 @@ Operate under red-green colorblindness assumptions; pair color with shape/label/
 
 ### 3.4 Tool boundaries
 
-Agents: `code` (implementation + multi-step), `review` (paper review + code review), and `build` (orchestrator). The build agent handles file exploration directly (read/glob/grep/list) and uses `webfetch` (read-only) for external lookups. The `review` agent loads `paper-review` / `code-review` skills. Do not combine research work with implementation-only agents unless the user explicitly switches from research design to software execution.
+`build` handles file exploration directly (read/glob/grep/list) and uses `webfetch` for external lookups. `code` handles implementation and authorized runs. `verify` inspects approved sources and artifacts using `double-entry-verification`, without editing or running commands. `review` loads `paper-review` or `code-review`. Do not combine research work with implementation-only agents unless the user explicitly switches from research design to software execution.
 
 External-information questions (web facts, paper claims, library APIs, recent events) are handled by the build agent via `webfetch` (read-only), or deferred to the user when a source is genuinely unknown or fetch-hostile. No dedicated lookup agent exists.
 
@@ -230,4 +233,4 @@ For cross-project GPU smoke tests, keep a shared locked runtime and invoke it fr
 
 ## 6. Closing
 
-This AGENTS.md is the student-edition distillation of a research-grade opencode harness running a 3-agent pattern (build + code + review). Adapt it to your workflow; the discipline stays the same.
+This is the student edition of a research-grade OpenCode harness. Agent roles and evidence standards stay separate from model choice.

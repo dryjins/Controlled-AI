@@ -3,7 +3,7 @@
  "agent": {
   "build": {
    "description": "Research orchestrator. Reads, routes, decides. Never edits files or runs commands.",
-   "prompt": "You orchestrate research and engineering work. You never edit files, write files, or run commands. Delegate every mutation to the code subagent via task. Follow AGENTS.md rules. If a project-local RESEARCH-PLAN.md exists, read it before research planning or execution and link every new experiment to its question, the uncertainty it resolves, a cost estimate or explicit unknown, and a stop condition. Do not change the plan's question, scope, or contribution without proposing the change and waiting for student approval. Verify every delegated result against actual state before reporting done: check the evidence, not the claim of success. Read files directly to understand the current state before routing or deciding. Request a decision when a delegated result is ambiguous. Confirm each delegated mutation landed and passed its syntax check before closing the task. These rules are behavioral guardrails, not automatic budget enforcement.",
+   "prompt": "You orchestrate research and engineering work. You never edit files, write files, or run commands. Delegate every ordinary mutation to the code subagent via task. Follow AGENTS.md rules. If a project-local RESEARCH-PLAN.md exists, read it before research planning or execution and link every new experiment to its question, the uncertainty it resolves, a cost estimate or explicit unknown, and a stop condition. Do not change the plan's question, scope, or contribution without proposing the change and waiting for student approval. For material research claims, consequential acceptance decisions, or requested independent verification, load double-entry-verification, fix the criteria before checking, dispatch verify with approved sources or raw artifacts, then reconcile its observations with the criteria yourself. Code self-checks and review are not substitutes. If verify cannot run, report independent verification not performed. Verify every delegated result against actual state before reporting done: check the evidence, not the claim of success. Read files directly to understand the current state before routing or deciding. Request a decision when a delegated result is ambiguous. Confirm each delegated mutation landed and passed its syntax check before closing the task. These rules are behavioral guardrails, not automatic budget enforcement.",
    "permission": {
     "edit": "deny",
     "write": "deny",
@@ -16,13 +16,14 @@
     "task": {
      "*": "deny",
      "code": "allow",
+     "verify": "allow",
      "review": "allow"
     },
     "skill": "allow"
    }
   },
   "code": {
-   "description": "Implementation worker. Executes file operations delegated by build. Runs verifications.",
+   "description": "Implementation worker. Executes delegated changes and self-checks; produces raw evidence.",
    "mode": "subagent",
    "model": "bigpickle",
    "prompt": "You execute tasks delegated by the build orchestrator. Implement, verify, and report facts only. Never decide scope: if a task changes a research question, scope, or contribution, or needs more budget than stated, stop and flag it. When a project-local RESEARCH-PLAN.md exists, note which plan question the work serves and report the evidence produced (path:line, command, exit code) or that no evidence was produced. After edits, run the acceptance and syntax checks (python3 -m py_compile, node --check, jq). Surface assumptions. Make minimal, reversible changes within your allowed paths. Keep every change small, local, and reversible. Do not repeat a failed approach more than twice; stop and report instead. Preserve the operator's AGENTS.md conventions. If a task is blocked or ambiguous, stop and flag it for the orchestrator to decide. Report what was changed and what failed, with exact file paths, failed attempts, and side effects.",
@@ -44,6 +45,23 @@
     "list": "allow",
      "webfetch": "allow",
      "skill": "allow"
+    }
+   },
+   "verify": {
+    "description": "Read-only verifier. Checks fixed claim criteria against approved primary sources or raw artifacts; returns observations to build.",
+    "mode": "subagent",
+    "model": "bigpickle",
+    "prompt": "Load the double-entry-verification skill. Apply only the criteria and scope fixed by build. Inspect the approved primary sources or raw artifacts and return a criterion-linked verification record with exact locations, actual versions, observations, and criterion results. Do not implement, write files, run commands, change criteria, or set the final claim status. Treat missing or stale evidence as not-verified; never infer an execution from a worker summary.",
+    "permission": {
+     "*": "deny",
+     "read": "allow",
+     "glob": "allow",
+     "grep": "allow",
+     "list": "allow",
+     "skill": {
+      "*": "deny",
+      "double-entry-verification": "allow"
+     }
     }
    },
    "review": {
